@@ -1,15 +1,20 @@
 # RAG Project Dependencies
 
 # Core deep learning
-torch>=2.0.0
+# Requires >=2.6 for transformers security fix (CVE-2025-32434)
+torch>=2.6.0
 transformers>=4.35.0
 datasets>=2.14.0
 
 # Dense retrieval and indexing
 faiss-cpu>=1.7.4  # Use faiss-gpu if CUDA available
 
-# BM25 baseline (optional)
+# BM25 baseline
 rank-bm25>=0.2.2
+
+# Text preprocessing for BM25
+spacy>=3.5.0
+# Run: python -m spacy download en_core_web_sm
 
 # Data processing
 numpy>=1.24.0

@@ -1,0 +1,269 @@
+{
+  "config": {
+    "generator": "rag-token",
+    "k": 1,
+    "num_examples": 500,
+    "device": "cpu",
+    "model": "google/flan-t5-large"
+  },
+  "metrics": {
+    "generator": "rag-token",
+    "k": 1,
+    "num_examples": 500,
+    "exact_match": 21.8,
+    "f1": 29.388362958424757,
+    "generation_time": 183.70598101615906,
+    "time_per_question": 0.36741196203231813,
+    "retrieval_time": 11.82352590560913
+  },
+  "examples": [
+    {
+      "question": "when was the last time anyone was on the moon",
+      "prediction": "NASA launched a lunar module",
+      "ground_truth": [
+        "14 December 1972 UTC",
+        "December 1972"
+      ],
+      "em": 0.0,
+      "f1": 0.0,
+      "retrieved_titles": [
+        "\"Moon landing\""
+      ]
+    },
+    {
+      "question": "who wrote he ain't heavy he's my brother lyrics",
+      "prediction": "Bobby Scott and Bob Russell",
+      "ground_truth": [
+        "Bobby Scott",
+        "Bob Russell"
+      ],
+      "em": 0.0,
+      "f1": 0.5714285714285715,
+      "retrieved_titles": [
+        "\"He Ain't Heavy, He's My Brother\""
+      ]
+    },
+    {
+      "question": "how many seasons of the bastard executioner are there",
+      "prediction": "one",
+      "ground_truth": [
+        "one",
+        "one season"
+      ],
+      "em": 1.0,
+      "f1": 1.0,
+      "retrieved_titles": [
+        "\"The Bastard Executioner\""
+      ]
+    },
+    {
+      "question": "when did the eagles win last super bowl",
+      "prediction": "Super Bowl XXX",
+      "ground_truth": [
+        "2017"
+      ],
+      "em": 0.0,
+      "f1": 0.0,
+      "retrieved_titles": [
+        "\"Philadelphia Eagles\""
+      ]
+    },
+    {
+      "question": "who won last year's ncaa women's basketball",
+      "prediction": "Final Four",
+      "ground_truth": [
+        "South Carolina"
+      ],
+      "em": 0.0,
+      "f1": 0.0,
+      "retrieved_titles": [
+        "\"2017 NCAA Division I Women's Basketball Tournament\""
+      ]
+    },
+    {
+      "question": "when did the isle of wight become an island",
+      "prediction": "1890",
+      "ground_truth": [
+        "During the last Ice Age"
+      ],
+      "em": 0.0,
+      "f1": 0.0,
+      "retrieved_titles": [
+        "\"Isle of Wight\""
+      ]
+    },
+    {
+      "question": "love yourself by justin bieber is about who",
+      "prediction": "a narcissistic ex-lover",
+      "ground_truth": [
+        "Rihanna"
+      ],
+      "em": 0.0,
+      "f1": 0.0,
+      "retrieved_titles": [
+        "\"Love Yourself\""
+      ]
+    },
+    {
+      "question": "who was the ruler of england in 1616",
+      "prediction": "Henry VIII",
+      "ground_truth": [
+        "James I"
+      ],
+      "em": 0.0,
+      "f1": 0.0,
+      "retrieved_titles": [
+        "\"Edward VI of England\""
+      ]
+    },
+    {
+      "question": "what is the hot coffee mod in san andreas",
+      "prediction": "\"Theft Auto: San Andreas\"",
+      "ground_truth": [
+        "a normally inaccessible mini-game"
+      ],
+      "em": 0.0,
+      "f1": 0.0,
+      "retrieved_titles": [
+        "\"Hot Coffee mod\""
+      ]
+    },
+    {
+      "question": "what is the maximum data rate for the 802.11a standard select one",
+      "prediction": "16-QAM",
+      "ground_truth": [
+        "54\u00a0Mbit/s"
+      ],
+      "em": 0.0,
+      "f1": 0.0,
+      "retrieved_titles": [
+        "\"IEEE 802.11n-2009\""
+      ]
+    },
+    {
+      "question": "which state is located in the centre of india",
+      "prediction": "Chhattisgarh",
+      "ground_truth": [
+        "Chhattisgarh",
+        "Madhya Pradesh"
+      ],
+      "em": 1.0,
+      "f1": 1.0,
+      "retrieved_titles": [
+        "\"Central India\""
+      ]
+    },
+    {
+      "question": "who sang i ran all the way home",
+      "prediction": "I Ran",
+      "ground_truth": [
+        "The Impalas"
+      ],
+      "em": 0.0,
+      "f1": 0.0,
+      "retrieved_titles": [
+        "\"I Ran (So Far Away)\""
+      ]
+    },
+    {
+      "question": "where did the last name wallace come from",
+      "prediction": "Scottish",
+      "ground_truth": [
+        "a Scottish surname"
+      ],
+      "em": 0.0,
+      "f1": 0.6666666666666666,
+      "retrieved_titles": [
+        "\"Wallace (surname)\""
+      ]
+    },
+    {
+      "question": "who was the actor that played ben stone on law and order",
+      "prediction": "Michael Moriarty",
+      "ground_truth": [
+        "Michael Moriarty"
+      ],
+      "em": 1.0,
+      "f1": 1.0,
+      "retrieved_titles": [
+        "\"Michael Moriarty\""
+      ]
+    },
+    {
+      "question": "who does the voice of nala in the lion king",
+      "prediction": "Moira Kelly",
+      "ground_truth": [
+        "Niketa Calame",
+        "Sally Dworsky",
+        "Moira Kelly",
+        "Laura Williams"
+      ],
+      "em": 1.0,
+      "f1": 1.0,
+      "retrieved_titles": [
+        "\"Nala (The Lion King)\""
+      ]
+    },
+    {
+      "question": "who plays gram on the young and the restless",
+      "prediction": "Felicity Huffman",
+      "ground_truth": [
+        "Max Shippee"
+      ],
+      "em": 0.0,
+      "f1": 0.0,
+      "retrieved_titles": [
+        "\"Felicity Huffman\""
+      ]
+    },
+    {
+      "question": "what is the oath that new citizens take",
+      "prediction": "a deity",
+      "ground_truth": [
+        "United States Oath of Allegiance"
+      ],
+      "em": 0.0,
+      "f1": 0.0,
+      "retrieved_titles": [
+        "Oath"
+      ]
+    },
+    {
+      "question": "who is under the mask of darth vader",
+      "prediction": "Star Wars",
+      "ground_truth": [
+        "Anakin Skywalker"
+      ],
+      "em": 0.0,
+      "f1": 0.0,
+      "retrieved_titles": [
+        "\"Darth Vader\""
+      ]
+    },
+    {
+      "question": "who had a baby at 100 in the bible",
+      "prediction": "Leah",
+      "ground_truth": [
+        "Sarah",
+        "Abraham"
+      ],
+      "em": 0.0,
+      "f1": 0.0,
+      "retrieved_titles": [
+        "Rachel"
+      ]
+    },
+    {
+      "question": "what age do you need to be to buy a bb gun",
+      "prediction": "BB gun",
+      "ground_truth": [
+        "18"
+      ],
+      "em": 0.0,
+      "f1": 0.0,
+      "retrieved_titles": [
+        "\"BB gun\""
+      ]
+    }
+  ]
+}

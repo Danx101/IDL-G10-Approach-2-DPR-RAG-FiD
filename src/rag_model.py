@@ -1,497 +1,493 @@
 """
-RAG (Retrieval-Augmented Generation) Model for Inference
+RAG Generators for Open-Domain Question Answering
 
-Based on Lewis et al. (2020) "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks"
+Implements three retrieval-augmented generation approaches:
+1. FiD (Fusion-in-Decoder): Encode docs separately, concatenate, single decoder pass
+2. RAG-Sequence: Generate per doc, marginalize sequence log-probs (Fast Decoding)
+3. RAG-Token: Per-token marginalization over documents
 
-This module provides inference-only RAG using HuggingFace's pre-trained models:
-- facebook/rag-token-nq: RAG-Token model fine-tuned on Natural Questions
-- facebook/rag-sequence-nq: RAG-Sequence model fine-tuned on Natural Questions
+All generators use T5 as the base model and accept externally retrieved documents.
 
-Two formulations:
-1. RAG-Sequence: Uses the same document to generate the complete sequence
-   p_RAG-Sequence(y|x) ≈ Σ_{z∈top-k} p_η(z|x) · Π_i p_θ(y_i|x, z, y_{1:i-1})
-
-2. RAG-Token: Can draw a different document for each token
-   p_RAG-Token(y|x) ≈ Π_i Σ_{z∈top-k} p_η(z|x) · p_θ(y_i|x, z, y_{1:i-1})
+References:
+- FiD: Izacard & Grave (2021) "Leveraging Passage Retrieval with Generative Models"
+- RAG: Lewis et al. (2020) "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks"
 """
 
 import torch
-from transformers import (
-    RagTokenizer,
-    RagRetriever,
-    RagTokenForGeneration,
-    RagSequenceForGeneration,
-    DPRQuestionEncoder,
-    DPRQuestionEncoderTokenizer,
-    DPRContextEncoder,
-    DPRContextEncoderTokenizer,
-    BartForConditionalGeneration,
-    BartTokenizer,
-)
-from typing import List, Tuple, Optional, Dict, Union
-import numpy as np
+import torch.nn.functional as F
+from transformers import T5ForConditionalGeneration, T5Tokenizer
+from transformers.modeling_outputs import BaseModelOutput
+from typing import List, Optional, Dict, Union, Tuple
 
 
-class HuggingFaceRAG:
+class FusionInDecoder:
     """
-    HuggingFace RAG model wrapper for inference.
+    Fusion-in-Decoder (FiD) generator.
 
-    Uses pre-trained RAG models from HuggingFace:
-    - facebook/rag-token-nq (RAG-Token trained on Natural Questions)
-    - facebook/rag-sequence-nq (RAG-Sequence trained on Natural Questions)
+    Architecture:
+    1. Encode each (question, doc) pair separately
+    2. Concatenate all encoder outputs along sequence dimension
+    3. Decoder cross-attends to ALL documents simultaneously
 
-    These models include:
-    - DPR question encoder (query encoder)
-    - DPR context encoder (document encoder) - used for index
-    - BART generator
-    - Pre-built Wikipedia index (21M passages)
+    This allows comparing/combining information across documents in a single pass.
     """
 
     def __init__(
         self,
-        model_type: str = "token",  # "token" or "sequence"
-        n_docs: int = 5,
+        model_name: str = "google/flan-t5-large",
         device: Optional[str] = None,
-        use_dummy_dataset: bool = False,  # For testing without full wiki index
     ):
         """
-        Initialize HuggingFace RAG model.
+        Initialize FiD generator.
 
         Args:
-            model_type: "token" for RAG-Token, "sequence" for RAG-Sequence
-            n_docs: Number of documents to retrieve
-            device: Device to use ('cuda' or 'cpu')
-            use_dummy_dataset: If True, use a small dummy dataset for testing
+            model_name: T5 model name
+            device: Device ('cuda', 'mps', 'cpu')
         """
-        self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
-        self.model_type = model_type
-        self.n_docs = n_docs
+        from src import get_device
+        self.device = get_device(device)
 
-        # Select model name based on type
-        if model_type == "token":
-            model_name = "facebook/rag-token-nq"
-            model_class = RagTokenForGeneration
-        else:
-            model_name = "facebook/rag-sequence-nq"
-            model_class = RagSequenceForGeneration
-
-        print(f"Loading {model_name}...")
-
-        # Load tokenizer
-        self.tokenizer = RagTokenizer.from_pretrained(model_name)
-
-        # Load retriever with Wikipedia index
-        # Note: First run will download the Wikipedia index (~75GB)
-        if use_dummy_dataset:
-            # Use dummy dataset for testing (no large download)
-            self.retriever = RagRetriever.from_pretrained(
-                model_name,
-                index_name="exact",  # Use exact search instead of HNSW
-                use_dummy_dataset=True,
-            )
-        else:
-            # Use full Wikipedia index
-            self.retriever = RagRetriever.from_pretrained(
-                model_name,
-                index_name="compressed",  # Uses compressed index (~36GB)
-            )
-
-        # Load model
-        self.model = model_class.from_pretrained(
+        print(f"Loading {model_name} for FiD...")
+        self.model = T5ForConditionalGeneration.from_pretrained(
             model_name,
-            retriever=self.retriever,
+            low_cpu_mem_usage=True,
+            torch_dtype=torch.float32
         )
-        self.model.to(self.device)
+        self.tokenizer = T5Tokenizer.from_pretrained(model_name)
+
+        if self.device != "cpu":
+            self.model.to(self.device)
+
         self.model.eval()
+        print(f"FiD loaded on {self.device}")
 
-        print(f"Model loaded on {self.device}")
+    def _encode_passages(
+        self,
+        question: str,
+        passages: List[Dict],
+        max_length: int = 256,
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        """
+        Encode each (question, passage) pair, then concatenate.
 
-    def answer(
+        Returns:
+            fused_encoder_output: (1, k * max_length, hidden_dim)
+            fused_attention_mask: (1, k * max_length)
+        """
+        all_encoder_outputs = []
+        all_attention_masks = []
+
+        for passage in passages:
+            title = passage.get("title", "")
+            text = passage.get("text", "")
+            input_text = f"question: {question} context: {title} {text}"
+
+            inputs = self.tokenizer(
+                input_text,
+                max_length=max_length,
+                padding="max_length",
+                truncation=True,
+                return_tensors="pt",
+            )
+            inputs = {k: v.to(self.device) for k, v in inputs.items()}
+
+            encoder_output = self.model.encoder(
+                input_ids=inputs["input_ids"],
+                attention_mask=inputs["attention_mask"],
+            )
+
+            all_encoder_outputs.append(encoder_output.last_hidden_state)
+            all_attention_masks.append(inputs["attention_mask"])
+
+        fused_encoder_output = torch.cat(all_encoder_outputs, dim=1)
+        fused_attention_mask = torch.cat(all_attention_masks, dim=1)
+
+        return fused_encoder_output, fused_attention_mask
+
+    def generate(
         self,
         questions: Union[str, List[str]],
+        documents: List[List[Dict]],
         num_beams: int = 4,
         max_length: int = 50,
-        min_length: int = 1,
-        n_docs: Optional[int] = None,
+        max_passage_length: int = 256,
     ) -> List[str]:
         """
-        Generate answers for questions.
+        Generate answers using Fusion-in-Decoder.
 
         Args:
-            questions: Single question or list of questions
-            num_beams: Number of beams for beam search
-            max_length: Maximum answer length
-            min_length: Minimum answer length
-            n_docs: Number of documents to retrieve (overrides default)
+            questions: Question(s) to answer
+            documents: Pre-retrieved documents for each question
+            num_beams: Beam search beams
+            max_length: Max answer length
+            max_passage_length: Max tokens per passage
 
         Returns:
             List of generated answers
         """
         if isinstance(questions, str):
             questions = [questions]
-
-        n_docs = n_docs or self.n_docs
-
-        # Tokenize questions
-        inputs = self.tokenizer(
-            questions,
-            return_tensors="pt",
-            padding=True,
-            truncation=True,
-        )
-        inputs = {k: v.to(self.device) for k, v in inputs.items()}
-
-        with torch.no_grad():
-            # Generate answers
-            outputs = self.model.generate(
-                input_ids=inputs["input_ids"],
-                attention_mask=inputs["attention_mask"],
-                num_beams=num_beams,
-                max_length=max_length,
-                min_length=min_length,
-                n_docs=n_docs,
-            )
-
-        # Decode answers
-        answers = self.tokenizer.batch_decode(outputs, skip_special_tokens=True)
-
-        return answers
-
-    def retrieve_and_answer(
-        self,
-        questions: Union[str, List[str]],
-        num_beams: int = 4,
-        max_length: int = 50,
-        n_docs: Optional[int] = None,
-        return_retrieved_docs: bool = True,
-    ) -> Dict:
-        """
-        Retrieve documents and generate answers, returning both.
-
-        Args:
-            questions: Single question or list of questions
-            num_beams: Number of beams for beam search
-            max_length: Maximum answer length
-            n_docs: Number of documents to retrieve
-            return_retrieved_docs: Whether to return retrieved documents
-
-        Returns:
-            Dict with 'answers' and optionally 'retrieved_docs'
-        """
-        if isinstance(questions, str):
-            questions = [questions]
-
-        n_docs = n_docs or self.n_docs
-
-        # Tokenize
-        inputs = self.tokenizer(
-            questions,
-            return_tensors="pt",
-            padding=True,
-            truncation=True,
-        )
-        inputs = {k: v.to(self.device) for k, v in inputs.items()}
-
-        with torch.no_grad():
-            # Get question embeddings
-            question_enc_outputs = self.model.question_encoder(
-                input_ids=inputs["input_ids"],
-                attention_mask=inputs["attention_mask"],
-            )
-            question_hidden_states = question_enc_outputs[0]
-
-            # Retrieve documents
-            docs_dict = self.retriever(
-                inputs["input_ids"].cpu().numpy(),
-                question_hidden_states.cpu().numpy(),
-                n_docs=n_docs,
-                return_tensors="pt",
-            )
-
-            # Generate
-            outputs = self.model.generate(
-                context_input_ids=docs_dict["context_input_ids"].to(self.device),
-                context_attention_mask=docs_dict["context_attention_mask"].to(self.device),
-                doc_scores=docs_dict["doc_scores"].to(self.device),
-                num_beams=num_beams,
-                max_length=max_length,
-            )
-
-        # Decode answers
-        answers = self.tokenizer.batch_decode(outputs, skip_special_tokens=True)
-
-        result = {"answers": answers}
-
-        if return_retrieved_docs:
-            # Extract retrieved document info
-            retrieved_docs = []
-            for i in range(len(questions)):
-                question_docs = []
-                for j in range(n_docs):
-                    doc_text = self.tokenizer.batch_decode(
-                        [docs_dict["context_input_ids"][i * n_docs + j]],
-                        skip_special_tokens=True,
-                    )[0]
-                    question_docs.append({
-                        "text": doc_text,
-                        "score": float(docs_dict["doc_scores"][i, j]),
-                    })
-                retrieved_docs.append(question_docs)
-            result["retrieved_docs"] = retrieved_docs
-
-        return result
-
-
-class CustomRAG:
-    """
-    Custom RAG implementation using separate DPR retriever and BART generator.
-
-    This allows using custom document indices instead of the pre-built Wikipedia.
-    Useful for domain-specific retrieval or smaller corpora.
-    """
-
-    def __init__(
-        self,
-        question_encoder_name: str = "facebook/dpr-question_encoder-single-nq-base",
-        context_encoder_name: str = "facebook/dpr-ctx_encoder-single-nq-base",
-        generator_name: str = "facebook/bart-large",
-        n_docs: int = 5,
-        device: Optional[str] = None,
-    ):
-        """
-        Initialize Custom RAG with separate components.
-
-        Args:
-            question_encoder_name: DPR question encoder model
-            context_encoder_name: DPR context encoder model
-            generator_name: BART generator model
-            n_docs: Number of documents to retrieve
-            device: Device to use
-        """
-        self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
-        self.n_docs = n_docs
-
-        print("Loading DPR question encoder...")
-        self.question_encoder = DPRQuestionEncoder.from_pretrained(question_encoder_name)
-        self.question_tokenizer = DPRQuestionEncoderTokenizer.from_pretrained(question_encoder_name)
-        self.question_encoder.to(self.device)
-        self.question_encoder.eval()
-
-        print("Loading DPR context encoder...")
-        self.context_encoder = DPRContextEncoder.from_pretrained(context_encoder_name)
-        self.context_tokenizer = DPRContextEncoderTokenizer.from_pretrained(context_encoder_name)
-        self.context_encoder.to(self.device)
-        self.context_encoder.eval()
-
-        print("Loading BART generator...")
-        self.generator = BartForConditionalGeneration.from_pretrained(generator_name)
-        self.generator_tokenizer = BartTokenizer.from_pretrained(generator_name)
-        self.generator.to(self.device)
-        self.generator.eval()
-
-        # Document index (to be built)
-        self.index = None
-        self.documents = None
-
-        print(f"Models loaded on {self.device}")
-
-    def encode_queries(
-        self,
-        queries: List[str],
-        batch_size: int = 32,
-    ) -> np.ndarray:
-        """Encode queries into dense vectors."""
-        all_embeddings = []
-
-        with torch.no_grad():
-            for i in range(0, len(queries), batch_size):
-                batch = queries[i:i + batch_size]
-                inputs = self.question_tokenizer(
-                    batch,
-                    max_length=256,
-                    padding=True,
-                    truncation=True,
-                    return_tensors="pt",
-                )
-                inputs = {k: v.to(self.device) for k, v in inputs.items()}
-
-                outputs = self.question_encoder(**inputs)
-                embeddings = outputs.pooler_output.cpu().numpy()
-                all_embeddings.append(embeddings)
-
-        return np.vstack(all_embeddings)
-
-    def encode_documents(
-        self,
-        documents: List[Dict],
-        batch_size: int = 32,
-    ) -> np.ndarray:
-        """Encode documents into dense vectors."""
-        all_embeddings = []
-
-        with torch.no_grad():
-            for i in range(0, len(documents), batch_size):
-                batch = documents[i:i + batch_size]
-                texts = [f"{d.get('title', '')} {d['text']}" for d in batch]
-
-                inputs = self.context_tokenizer(
-                    texts,
-                    max_length=256,
-                    padding=True,
-                    truncation=True,
-                    return_tensors="pt",
-                )
-                inputs = {k: v.to(self.device) for k, v in inputs.items()}
-
-                outputs = self.context_encoder(**inputs)
-                embeddings = outputs.pooler_output.cpu().numpy()
-                all_embeddings.append(embeddings)
-
-        return np.vstack(all_embeddings)
-
-    def build_index(
-        self,
-        documents: List[Dict],
-        batch_size: int = 32,
-    ) -> None:
-        """
-        Build FAISS index from documents.
-
-        Args:
-            documents: List of dicts with 'text' and optionally 'title'
-            batch_size: Batch size for encoding
-        """
-        import faiss
-
-        self.documents = documents
-
-        print(f"Encoding {len(documents)} documents...")
-        embeddings = self.encode_documents(documents, batch_size)
-        embeddings = embeddings.astype(np.float32)
-
-        # Normalize for inner product search
-        faiss.normalize_L2(embeddings)
-
-        # Build index
-        embedding_dim = embeddings.shape[1]
-        self.index = faiss.IndexFlatIP(embedding_dim)
-        self.index.add(embeddings)
-
-        print(f"Built index with {self.index.ntotal} vectors")
-
-    def retrieve(
-        self,
-        queries: List[str],
-        top_k: Optional[int] = None,
-    ) -> List[List[Dict]]:
-        """Retrieve top-k documents for each query."""
-        import faiss
-
-        if self.index is None:
-            raise ValueError("Index not built. Call build_index() first.")
-
-        top_k = top_k or self.n_docs
-
-        # Encode queries
-        query_embeddings = self.encode_queries(queries).astype(np.float32)
-        faiss.normalize_L2(query_embeddings)
-
-        # Search
-        scores, indices = self.index.search(query_embeddings, top_k)
-
-        # Format results
-        results = []
-        for i in range(len(queries)):
-            query_results = []
-            for score, idx in zip(scores[i], indices[i]):
-                if idx >= 0:
-                    doc = self.documents[idx].copy()
-                    doc["score"] = float(score)
-                    query_results.append(doc)
-            results.append(query_results)
-
-        return results
-
-    def answer(
-        self,
-        questions: Union[str, List[str]],
-        num_beams: int = 4,
-        max_length: int = 50,
-        n_docs: Optional[int] = None,
-    ) -> List[str]:
-        """
-        Generate answers using retrieved documents.
-
-        Args:
-            questions: Question(s) to answer
-            num_beams: Number of beams for beam search
-            max_length: Maximum answer length
-            n_docs: Number of documents to use
-
-        Returns:
-            List of answers
-        """
-        if isinstance(questions, str):
-            questions = [questions]
-
-        n_docs = n_docs or self.n_docs
-
-        # Retrieve documents
-        retrieved_docs = self.retrieve(questions, top_k=n_docs)
+            documents = [documents]
 
         answers = []
         with torch.no_grad():
-            for question, docs in zip(questions, retrieved_docs):
-                # Concatenate question with all retrieved docs
-                # Use the doc with highest score for generation (simple approach)
-                if docs:
-                    context = f"{docs[0].get('title', '')} {docs[0]['text']}"
-                else:
-                    context = ""
+            for question, docs in zip(questions, documents):
+                if not docs:
+                    answers.append("")
+                    continue
 
-                input_text = f"question: {question} context: {context}"
-
-                inputs = self.generator_tokenizer(
-                    input_text,
-                    max_length=512,
-                    truncation=True,
-                    return_tensors="pt",
+                fused_encoder_output, fused_attention_mask = self._encode_passages(
+                    question, docs, max_passage_length
                 )
-                inputs = {k: v.to(self.device) for k, v in inputs.items()}
 
-                outputs = self.generator.generate(
-                    input_ids=inputs["input_ids"],
-                    attention_mask=inputs["attention_mask"],
+                encoder_outputs = BaseModelOutput(last_hidden_state=fused_encoder_output)
+
+                outputs = self.model.generate(
+                    encoder_outputs=encoder_outputs,
+                    attention_mask=fused_attention_mask,
                     num_beams=num_beams,
                     max_length=max_length,
                 )
 
-                answer = self.generator_tokenizer.decode(
-                    outputs[0],
-                    skip_special_tokens=True,
-                )
+                answer = self.tokenizer.decode(outputs[0], skip_special_tokens=True)
                 answers.append(answer)
 
         return answers
 
-    def save_index(self, path: str) -> None:
-        """Save FAISS index to disk."""
-        import faiss
-        faiss.write_index(self.index, path)
 
-    def load_index(self, path: str, documents: List[Dict]) -> None:
-        """Load FAISS index from disk."""
-        import faiss
-        self.index = faiss.read_index(path)
-        self.documents = documents
+class RAGSequenceGenerator:
+    """
+    RAG-Sequence generator with Fast Decoding.
+
+    p(y|x) = Σ_z p(z|x) * p(y|x,z)
+
+    Fast Decoding approximation:
+    1. Run k separate beam searches (one per document)
+    2. For hypothesis y from doc z_i, assume p(y|x,z_j) ≈ 0 for j ≠ i
+    3. Score each hypothesis only with its source document
+
+    This avoids the expensive cross-scoring of Thorough Decoding.
+    """
+
+    def __init__(
+        self,
+        model_name: str = "google/flan-t5-large",
+        device: Optional[str] = None,
+    ):
+        """
+        Initialize RAG-Sequence generator.
+
+        Args:
+            model_name: T5 model name
+            device: Device ('cuda', 'mps', 'cpu')
+        """
+        from src import get_device
+        self.device = get_device(device)
+
+        print(f"Loading {model_name} for RAG-Sequence...")
+        self.model = T5ForConditionalGeneration.from_pretrained(
+            model_name,
+            low_cpu_mem_usage=True,
+            torch_dtype=torch.float32
+        )
+        self.tokenizer = T5Tokenizer.from_pretrained(model_name)
+
+        if self.device != "cpu":
+            self.model.to(self.device)
+
+        self.model.eval()
+        print(f"RAG-Sequence loaded on {self.device}")
+
+    def _format_input(self, question: str, passage: Dict) -> str:
+        """Format question + passage for T5 input."""
+        title = passage.get("title", "")
+        text = passage.get("text", "")
+        return f"question: {question} context: {title} {text}"
+
+    def generate(
+        self,
+        questions: Union[str, List[str]],
+        documents: List[List[Dict]],
+        num_beams: int = 4,
+        max_length: int = 50,
+        max_input_length: int = 512,
+    ) -> List[str]:
+        """
+        Generate answers using RAG-Sequence with Fast Decoding.
+
+        For each question:
+        1. Generate num_beams hypotheses per document
+        2. Score each hypothesis: log p(y|x,z) + log p(z|x)
+        3. Select the best hypothesis across all documents
+
+        Args:
+            questions: Question(s) to answer
+            documents: Pre-retrieved documents (with 'score' from retriever)
+            num_beams: Beams per document
+            max_length: Max answer length
+            max_input_length: Max input tokens
+
+        Returns:
+            List of best answers
+        """
+        if isinstance(questions, str):
+            questions = [questions]
+            documents = [documents]
+
+        answers = []
+
+        with torch.no_grad():
+            for question, docs in zip(questions, documents):
+                if not docs:
+                    answers.append("")
+                    continue
+
+                # Compute normalized document probabilities p(z|x) via softmax
+                doc_scores = torch.tensor([doc.get("score", 1.0) for doc in docs])
+                doc_probs = F.softmax(doc_scores, dim=0)
+                doc_log_probs = torch.log(doc_probs + 1e-10)
+
+                # Collect hypotheses from all documents
+                all_hypotheses = []  # (answer_text, combined_score)
+
+                for doc_idx, doc in enumerate(docs):
+                    # Document prior: p(z|x) properly normalized
+                    doc_log_prob = doc_log_probs[doc_idx].item()
+
+                    # Prepare input
+                    input_text = self._format_input(question, doc)
+                    inputs = self.tokenizer(
+                        input_text,
+                        max_length=max_input_length,
+                        truncation=True,
+                        return_tensors="pt",
+                    )
+                    inputs = {k: v.to(self.device) for k, v in inputs.items()}
+
+                    # Generate with scores - use HF's built-in sequence scoring
+                    outputs = self.model.generate(
+                        input_ids=inputs["input_ids"],
+                        attention_mask=inputs["attention_mask"],
+                        num_beams=num_beams,
+                        num_return_sequences=num_beams,
+                        max_length=max_length,
+                        output_scores=True,
+                        return_dict_in_generate=True,
+                    )
+
+                    # Get sequences and their scores from beam search
+                    sequences = outputs.sequences
+
+                    # Compute sequence scores using HF's compute_transition_scores
+                    # This gives us the actual log probabilities used during generation
+                    transition_scores = self.model.compute_transition_scores(
+                        sequences, outputs.scores, outputs.beam_indices, normalize_logits=True
+                    )
+
+                    for seq_idx in range(len(sequences)):
+                        seq = sequences[seq_idx]
+                        answer_text = self.tokenizer.decode(seq, skip_special_tokens=True)
+
+                        # Sum log probs for non-pad tokens (sequence log probability)
+                        seq_scores = transition_scores[seq_idx]
+                        # Only count actual generated tokens (not padding)
+                        output_length = (seq != self.tokenizer.pad_token_id).sum() - 1  # -1 for decoder start
+                        seq_log_prob = seq_scores[:output_length].sum().item()
+
+                        # Combined score: log p(z|x) + log p(y|x,z)
+                        combined_score = doc_log_prob + seq_log_prob
+                        all_hypotheses.append((answer_text, combined_score))
+
+                # Select best hypothesis
+                if all_hypotheses:
+                    best_answer = max(all_hypotheses, key=lambda x: x[1])[0]
+                else:
+                    best_answer = ""
+
+                answers.append(best_answer)
+
+        return answers
 
 
-# Convenience functions for quick usage
-def load_rag_token(device: Optional[str] = None, use_dummy: bool = False) -> HuggingFaceRAG:
-    """Load pre-trained RAG-Token model."""
-    return HuggingFaceRAG(model_type="token", device=device, use_dummy_dataset=use_dummy)
+class RAGTokenGenerator:
+    """
+    RAG-Token generator.
+
+    At each decoding step t:
+    p(y_t | x, y_{<t}) = Σ_z p(z|x) * p(y_t | x, z, y_{<t})
+
+    This marginalizes over documents at each token position.
+    Expensive but theoretically more flexible than RAG-Sequence.
+
+    Implementation uses a simplified greedy/beam approach where
+    we compute the weighted average logits at each step.
+    """
+
+    def __init__(
+        self,
+        model_name: str = "google/flan-t5-large",
+        device: Optional[str] = None,
+    ):
+        """
+        Initialize RAG-Token generator.
+
+        Args:
+            model_name: T5 model name
+            device: Device ('cuda', 'mps', 'cpu')
+        """
+        from src import get_device
+        self.device = get_device(device)
+
+        print(f"Loading {model_name} for RAG-Token...")
+        self.model = T5ForConditionalGeneration.from_pretrained(
+            model_name,
+            low_cpu_mem_usage=True,
+            torch_dtype=torch.float32
+        )
+        self.tokenizer = T5Tokenizer.from_pretrained(model_name)
+
+        if self.device != "cpu":
+            self.model.to(self.device)
+
+        self.model.eval()
+        print(f"RAG-Token loaded on {self.device}")
+
+    def _format_input(self, question: str, passage: Dict) -> str:
+        """Format question + passage for T5 input."""
+        title = passage.get("title", "")
+        text = passage.get("text", "")
+        return f"question: {question} context: {title} {text}"
+
+    def generate(
+        self,
+        questions: Union[str, List[str]],
+        documents: List[List[Dict]],
+        max_length: int = 50,
+        max_input_length: int = 512,
+    ) -> List[str]:
+        """
+        Generate answers using RAG-Token with per-token marginalization.
+
+        For each decoding step:
+        1. Compute p(y_t | x, z, y_{<t}) for each document z
+        2. Weight by p(z|x) from retriever scores
+        3. Select argmax of weighted sum
+
+        Note: This is a greedy implementation. Full beam search with
+        marginalization is much more complex.
+
+        Args:
+            questions: Question(s) to answer
+            documents: Pre-retrieved documents (with 'score' from retriever)
+            max_length: Max answer length
+            max_input_length: Max input tokens
+
+        Returns:
+            List of generated answers
+        """
+        if isinstance(questions, str):
+            questions = [questions]
+            documents = [documents]
+
+        answers = []
+
+        with torch.no_grad():
+            for question, docs in zip(questions, documents):
+                if not docs:
+                    answers.append("")
+                    continue
+
+                # Compute document weights from retriever scores
+                doc_scores = torch.tensor([doc.get("score", 1.0) for doc in docs])
+                doc_weights = F.softmax(doc_scores, dim=0).to(self.device)
+
+                # Encode all documents
+                encoded_docs = []
+                for doc in docs:
+                    input_text = self._format_input(question, doc)
+                    inputs = self.tokenizer(
+                        input_text,
+                        max_length=max_input_length,
+                        truncation=True,
+                        padding="max_length",
+                        return_tensors="pt",
+                    )
+                    inputs = {k: v.to(self.device) for k, v in inputs.items()}
+
+                    # Get encoder outputs
+                    encoder_outputs = self.model.encoder(
+                        input_ids=inputs["input_ids"],
+                        attention_mask=inputs["attention_mask"],
+                    )
+                    encoded_docs.append({
+                        "encoder_outputs": encoder_outputs,
+                        "attention_mask": inputs["attention_mask"],
+                    })
+
+                # Greedy decoding with per-token marginalization
+                decoder_input_ids = torch.tensor([[self.model.config.decoder_start_token_id]]).to(self.device)
+                generated_tokens = []
+
+                for _ in range(max_length):
+                    # Get logits from each document
+                    all_logits = []
+                    for enc_doc in encoded_docs:
+                        outputs = self.model(
+                            encoder_outputs=enc_doc["encoder_outputs"],
+                            attention_mask=enc_doc["attention_mask"],
+                            decoder_input_ids=decoder_input_ids,
+                        )
+                        # Logits for the last position
+                        logits = outputs.logits[:, -1, :]  # (1, vocab_size)
+                        all_logits.append(logits)
+
+                    # Stack: (k, vocab_size)
+                    all_logits = torch.cat(all_logits, dim=0)
+
+                    # Convert to probabilities
+                    all_probs = F.softmax(all_logits, dim=-1)
+
+                    # Weighted sum: p(y_t) = Σ_z p(z|x) * p(y_t|x,z,y_{<t})
+                    marginalized_probs = torch.sum(
+                        doc_weights.unsqueeze(-1) * all_probs,
+                        dim=0
+                    )
+
+                    # Greedy selection
+                    next_token = torch.argmax(marginalized_probs).unsqueeze(0).unsqueeze(0)
+
+                    # Check for EOS
+                    if next_token.item() == self.model.config.eos_token_id:
+                        break
+
+                    generated_tokens.append(next_token.item())
+                    decoder_input_ids = torch.cat([decoder_input_ids, next_token], dim=-1)
+
+                # Decode
+                answer = self.tokenizer.decode(generated_tokens, skip_special_tokens=True)
+                answers.append(answer)
+
+        return answers
 
 
-def load_rag_sequence(device: Optional[str] = None, use_dummy: bool = False) -> HuggingFaceRAG:
-    """Load pre-trained RAG-Sequence model."""
-    return HuggingFaceRAG(model_type="sequence", device=device, use_dummy_dataset=use_dummy)
+# Convenience function for backwards compatibility
+def load_generator(generator_type: str, device: Optional[str] = None, model_name: str = "google/flan-t5-base"):
+    """
+    Load a generator by type.
+
+    Args:
+        generator_type: 'fid', 'rag-sequence', or 'rag-token'
+        device: Device to use
+        model_name: T5 model name
+
+    Returns:
+        Generator instance
+    """
+    if generator_type == "fid":
+        return FusionInDecoder(model_name=model_name, device=device)
+    elif generator_type == "rag-sequence":
+        return RAGSequenceGenerator(model_name=model_name, device=device)
+    elif generator_type == "rag-token":
+        return RAGTokenGenerator(model_name=model_name, device=device)
+    else:
+        raise ValueError(f"Unknown generator type: {generator_type}")

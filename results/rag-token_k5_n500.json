@@ -1,0 +1,309 @@
+{
+  "config": {
+    "generator": "rag-token",
+    "k": 5,
+    "num_examples": 500,
+    "device": "cpu",
+    "model": "google/flan-t5-large"
+  },
+  "metrics": {
+    "generator": "rag-token",
+    "k": 5,
+    "num_examples": 500,
+    "exact_match": 27.400000000000002,
+    "f1": 35.41269841269843,
+    "generation_time": 638.4521970748901,
+    "time_per_question": 1.2769043941497802,
+    "retrieval_time": 12.784658908843994
+  },
+  "examples": [
+    {
+      "question": "when was the last time anyone was on the moon",
+      "prediction": "December 1972",
+      "ground_truth": [
+        "14 December 1972 UTC",
+        "December 1972"
+      ],
+      "em": 1.0,
+      "f1": 1.0,
+      "retrieved_titles": [
+        "\"Moon landing\"",
+        "\"Moon landing\"",
+        "\"Apollo 17\""
+      ]
+    },
+    {
+      "question": "who wrote he ain't heavy he's my brother lyrics",
+      "prediction": "Neil Diamond",
+      "ground_truth": [
+        "Bobby Scott",
+        "Bob Russell"
+      ],
+      "em": 0.0,
+      "f1": 0.0,
+      "retrieved_titles": [
+        "\"He Ain't Heavy, He's My Brother\"",
+        "\"He Ain't Heavy, He's My Brother\"",
+        "\"He Ain't Heavy, He's My Brother\""
+      ]
+    },
+    {
+      "question": "how many seasons of the bastard executioner are there",
+      "prediction": "one",
+      "ground_truth": [
+        "one",
+        "one season"
+      ],
+      "em": 1.0,
+      "f1": 1.0,
+      "retrieved_titles": [
+        "\"The Bastard Executioner\"",
+        "\"The Bastard Executioner\"",
+        "\"The Bastard Executioner\""
+      ]
+    },
+    {
+      "question": "when did the eagles win last super bowl",
+      "prediction": "Super Bowl XXX",
+      "ground_truth": [
+        "2017"
+      ],
+      "em": 0.0,
+      "f1": 0.0,
+      "retrieved_titles": [
+        "\"Philadelphia Eagles\"",
+        "\"Philadelphia Eagles\"",
+        "\"Philadelphia Eagles\""
+      ]
+    },
+    {
+      "question": "who won last year's ncaa women's basketball",
+      "prediction": "Notre Dame",
+      "ground_truth": [
+        "South Carolina"
+      ],
+      "em": 0.0,
+      "f1": 0.0,
+      "retrieved_titles": [
+        "\"2017 NCAA Division I Women's Basketball Tournament\"",
+        "\"2018 NCAA Division I Women's Basketball Championship Game\"",
+        "\"2016 NCAA Women's Gymnastics Championship\""
+      ]
+    },
+    {
+      "question": "when did the isle of wight become an island",
+      "prediction": "English Channel",
+      "ground_truth": [
+        "During the last Ice Age"
+      ],
+      "em": 0.0,
+      "f1": 0.0,
+      "retrieved_titles": [
+        "\"Isle of Wight\"",
+        "\"History of the Isle of Wight\"",
+        "\"Isle of Wight\""
+      ]
+    },
+    {
+      "question": "love yourself by justin bieber is about who",
+      "prediction": "a kiss-off to a narcissistic ex-lover",
+      "ground_truth": [
+        "Rihanna"
+      ],
+      "em": 0.0,
+      "f1": 0.0,
+      "retrieved_titles": [
+        "\"Love Yourself\"",
+        "\"Love Yourself\"",
+        "\"Love Yourself\""
+      ]
+    },
+    {
+      "question": "who was the ruler of england in 1616",
+      "prediction": "Charles I",
+      "ground_truth": [
+        "James I"
+      ],
+      "em": 0.0,
+      "f1": 0.5,
+      "retrieved_titles": [
+        "\"Edward VI of England\"",
+        "\"Kingdom of England\"",
+        "\"Charles I of England\""
+      ]
+    },
+    {
+      "question": "what is the hot coffee mod in san andreas",
+      "prediction": "CJ",
+      "ground_truth": [
+        "a normally inaccessible mini-game"
+      ],
+      "em": 0.0,
+      "f1": 0.0,
+      "retrieved_titles": [
+        "\"Hot Coffee mod\"",
+        "\"Hot Coffee mod\"",
+        "CoffeeFest"
+      ]
+    },
+    {
+      "question": "what is the maximum data rate for the 802.11a standard select one",
+      "prediction": "X10",
+      "ground_truth": [
+        "54\u00a0Mbit/s"
+      ],
+      "em": 0.0,
+      "f1": 0.0,
+      "retrieved_titles": [
+        "\"IEEE 802.11n-2009\"",
+        "\"X10 (industry standard)\"",
+        "\"IEEE 802.11\""
+      ]
+    },
+    {
+      "question": "which state is located in the centre of india",
+      "prediction": "Madhya Pradesh",
+      "ground_truth": [
+        "Chhattisgarh",
+        "Madhya Pradesh"
+      ],
+      "em": 1.0,
+      "f1": 1.0,
+      "retrieved_titles": [
+        "\"Central India\"",
+        "\"Central India\"",
+        "\"Central India\""
+      ]
+    },
+    {
+      "question": "who sang i ran all the way home",
+      "prediction": "George Strait",
+      "ground_truth": [
+        "The Impalas"
+      ],
+      "em": 0.0,
+      "f1": 0.0,
+      "retrieved_titles": [
+        "\"I Ran (So Far Away)\"",
+        "\"All the Way Home (Tamar Braxton song)\"",
+        "\"Nowhere to Run (song)\""
+      ]
+    },
+    {
+      "question": "where did the last name wallace come from",
+      "prediction": "Lowland Scottish",
+      "ground_truth": [
+        "a Scottish surname"
+      ],
+      "em": 0.0,
+      "f1": 0.5,
+      "retrieved_titles": [
+        "\"Wallace (surname)\"",
+        "\"Wallace (surname)\"",
+        "\"Clan Wallace\""
+      ]
+    },
+    {
+      "question": "who was the actor that played ben stone on law and order",
+      "prediction": "Michael Moriarty",
+      "ground_truth": [
+        "Michael Moriarty"
+      ],
+      "em": 1.0,
+      "f1": 1.0,
+      "retrieved_titles": [
+        "\"Michael Moriarty\"",
+        "\"Michael Moriarty\"",
+        "\"Ken Olandt\""
+      ]
+    },
+    {
+      "question": "who does the voice of nala in the lion king",
+      "prediction": "Moira Kelly",
+      "ground_truth": [
+        "Niketa Calame",
+        "Sally Dworsky",
+        "Moira Kelly",
+        "Laura Williams"
+      ],
+      "em": 1.0,
+      "f1": 1.0,
+      "retrieved_titles": [
+        "\"Nala (The Lion King)\"",
+        "\"Nala (The Lion King)\"",
+        "\"Nala (The Lion King)\""
+      ]
+    },
+    {
+      "question": "who plays gram on the young and the restless",
+      "prediction": "Felicity Huffman",
+      "ground_truth": [
+        "Max Shippee"
+      ],
+      "em": 0.0,
+      "f1": 0.0,
+      "retrieved_titles": [
+        "\"Felicity Huffman\"",
+        "\"Spencer Grammer\"",
+        "\"Greer Grammer\""
+      ]
+    },
+    {
+      "question": "what is the oath that new citizens take",
+      "prediction": "An oath of office",
+      "ground_truth": [
+        "United States Oath of Allegiance"
+      ],
+      "em": 0.0,
+      "f1": 0.5,
+      "retrieved_titles": [
+        "Oath",
+        "\"Oath of office\"",
+        "\"Oath of office\""
+      ]
+    },
+    {
+      "question": "who is under the mask of darth vader",
+      "prediction": "David Prowse",
+      "ground_truth": [
+        "Anakin Skywalker"
+      ],
+      "em": 0.0,
+      "f1": 0.0,
+      "retrieved_titles": [
+        "\"Darth Vader\"",
+        "\"Darth Vader\"",
+        "\"David Prowse\""
+      ]
+    },
+    {
+      "question": "who had a baby at 100 in the bible",
+      "prediction": "Sarah",
+      "ground_truth": [
+        "Sarah",
+        "Abraham"
+      ],
+      "em": 1.0,
+      "f1": 1.0,
+      "retrieved_titles": [
+        "Rachel",
+        "Sarah",
+        "Rebecca"
+      ]
+    },
+    {
+      "question": "what age do you need to be to buy a bb gun",
+      "prediction": "18",
+      "ground_truth": [
+        "18"
+      ],
+      "em": 1.0,
+      "f1": 1.0,
+      "retrieved_titles": [
+        "\"BB gun\"",
+        "\"Overview of gun laws by nation\"",
+        "\"Gun laws in Michigan\""
+      ]
+    }
+  ]
+}
